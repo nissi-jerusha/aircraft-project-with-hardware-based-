@@ -1,0 +1,6 @@
+{
+  "name": "MOTION STRIKE – 3D Fighter Combat",
+  "description": "Motion-controlled 3D fighter aircraft combat game with ESP32-C3 + MPU6050 Web Serial controller integration and keyboard fallback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

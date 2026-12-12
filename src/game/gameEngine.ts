@@ -37,6 +37,7 @@ import { soundEngine } from './soundEffects';
 import { classifyTimeOfDayPeriod } from './timeOfDay';
 import type {
   ActiveShopInfo,
+  ActiveWeaponId,
   CameraMode,
   DifficultyLevel,
   FuelStatus,
@@ -50,6 +51,7 @@ import type {
   ProcessedControlInput,
   RunSummary,
   TimeOfDayPeriod,
+  WeaponInventoryStatus,
   WorldId,
 } from './types';
 import { CombatVfxPool } from './vfxPool';
@@ -163,6 +165,166 @@ export class MotionStrikeEngine {
   private muzzleSide = 0;
   private muzzleFlashTimer = 0;
   private boostTrailTimer = 0;
+
+  private activeWeapon: ActiveWeaponId = 'gun';
+  private missileAmmo = 8;
+  private rocketAmmo = 16;
+  private bombAmmo = 6;
+  private heavyBombAmmo = 2;
+  private empCooldown = 0;
+  private flareAmmo = 12;
+  private activeBombs: Array<{
+    active: boolean;
+    pos: THREE.Vector3;
+    vel: THREE.Vector3;
+    isHeavy: boolean;
+    mesh: THREE.Mesh;
+    life: number;
+  }> = [];
+  private activeRockets: Array<{
+    active: boolean;
+    pos: THREE.Vector3;
+    vel: THREE.Vector3;
+    mesh: THREE.Mesh;
+    life: number;
+  }> = [];
+
+  public setActiveWeapon(id: ActiveWeaponId): void {
+    this.activeWeapon = id;
+    this.emitHud(true);
+  }
+
+  public dropBomb(isHeavy = false): void {
+    if (this.gameplayPhase !== 'flying' && this.gameplayPhase !== 'landing_approach') return;
+    const ammo = isHeavy ? this.heavyBombAmmo : this.bombAmmo;
+    if (ammo <= 0) return;
+    if (isHeavy) this.heavyBombAmmo--;
+    else this.bombAmmo--;
+
+    const bombGeo = isHeavy
+      ? new THREE.SphereGeometry(1.4, 12, 12)
+      : new THREE.CylinderGeometry(0.35, 0.45, 2.2, 8);
+    bombGeo.rotateX(Math.PI / 2);
+    const bombMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      metalness: 0.8,
+      roughness: 0.3,
+    });
+    const mesh = new THREE.Mesh(bombGeo, bombMat);
+    mesh.position.copy(this.playerPos);
+    this.scene.add(mesh);
+
+    const vel = this._forward.clone().multiplyScalar(this.motionState.speed * 0.95);
+    vel.y -= 4;
+
+    this.activeBombs.push({
+      active: true,
+      pos: this.playerPos.clone(),
+      vel,
+      isHeavy,
+      mesh,
+      life: 0,
+    });
+    soundEngine.playGunshot();
+    this.emitHud(true);
+  }
+
+  private fireMissile(): void {
+    if (this.missileAmmo <= 0) return;
+    this.missileAmmo--;
+    const missileVel = this._forward.clone().multiplyScalar(220);
+    const launchOrigin = this.playerPos.clone().addScaledVector(this._forward, 6.0);
+    this.vfx.spawnMissile(launchOrigin, missileVel);
+    this.vfx.spawnMuzzleFlash(launchOrigin, this._forward);
+    soundEngine.playMissileAlert();
+    this.emitHud(true);
+  }
+
+  private fireRockets(): void {
+    if (this.rocketAmmo < 2) return;
+    this.rocketAmmo -= 2;
+    for (let i = 0; i < 2; i++) {
+      const rocketGeo = new THREE.CylinderGeometry(0.12, 0.15, 2.0, 6);
+      rocketGeo.rotateX(Math.PI / 2);
+      const rocketMat = new THREE.MeshBasicMaterial({ color: 0xf97316 });
+      const mesh = new THREE.Mesh(rocketGeo, rocketMat);
+      const sideOffset = i === 0 ? -2.2 : 2.2;
+      const origin = this.playerPos.clone().addScaledVector(this._right, sideOffset);
+      mesh.position.copy(origin);
+      this.scene.add(mesh);
+
+      const vel = this._forward.clone().multiplyScalar(310 + this.motionState.speed);
+      this.activeRockets.push({
+        active: true,
+        pos: origin,
+        vel,
+        mesh,
+        life: 0,
+      });
+      this.vfx.spawnMuzzleFlash(origin, this._forward);
+    }
+    soundEngine.playGunshot();
+    this.emitHud(true);
+  }
+
+  private triggerEmp(): void {
+    if (this.empCooldown > 0) return;
+    this.empCooldown = 15.0;
+    this.cameraShakeTrauma = Math.min(1, this.cameraShakeTrauma + 0.35);
+    soundEngine.playShieldActivate();
+
+    for (const e of this.squadron.enemies) {
+      if (e.isDying) continue;
+      if (e.pos.distanceTo(this.playerPos) <= 350) {
+        e.combatState = 'evade';
+        e.stateTimer = 4.0;
+      }
+    }
+    this.emitHud(true);
+  }
+
+  private deployFlares(): void {
+    if (this.flareAmmo <= 0) return;
+    this.flareAmmo--;
+    for (let i = 0; i < 4; i++) {
+      const fwd = this._forward.clone().negate();
+      const vel = fwd.multiplyScalar(25).add(new THREE.Vector3((Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 12));
+      this.vfx.spawnParticle(this.playerPos, vel, 1.8, 1.2, 0.2, 0xfbbf24);
+    }
+    soundEngine.playHitMarker();
+    this.emitHud(true);
+  }
+
+  private fireActiveWeapon(): void {
+    if (this.activeWeapon === 'missile') {
+      this.fireMissile();
+    } else if (this.activeWeapon === 'rocket') {
+      this.fireRockets();
+    } else if (this.activeWeapon === 'bomb') {
+      this.dropBomb(false);
+    } else if (this.activeWeapon === 'heavy_bomb') {
+      this.dropBomb(true);
+    } else if (this.activeWeapon === 'emp') {
+      this.triggerEmp();
+    } else if (this.activeWeapon === 'flare') {
+      this.deployFlares();
+    } else if (this.activeWeapon === 'shield') {
+      this.shieldState = { ...this.shieldState, phase: 'active', timerSec: 0 };
+    }
+  }
+
+  private getWeaponInventory(): WeaponInventoryStatus[] {
+    return [
+      { id: 'gun', name: 'Vulcan Cannon', ammo: this.weaponState.ammo, maxAmmo: this.weaponState.maxAmmo, cooldownRemaining: 0, cooldownTotal: 0, isReady: true },
+      { id: 'missile', name: 'Guided Missile', ammo: this.missileAmmo, maxAmmo: 8, cooldownRemaining: 0, cooldownTotal: 0, isReady: this.missileAmmo > 0 },
+      { id: 'rocket', name: 'Rocket Salvo', ammo: this.rocketAmmo, maxAmmo: 16, cooldownRemaining: 0, cooldownTotal: 0, isReady: this.rocketAmmo >= 2 },
+      { id: 'bomb', name: 'Aerial Bomb', ammo: this.bombAmmo, maxAmmo: 6, cooldownRemaining: 0, cooldownTotal: 0, isReady: this.bombAmmo > 0 },
+      { id: 'heavy_bomb', name: 'Heavy Bomb', ammo: this.heavyBombAmmo, maxAmmo: 2, cooldownRemaining: 0, cooldownTotal: 0, isReady: this.heavyBombAmmo > 0 },
+      { id: 'emp', name: 'EMP Pulse', ammo: 3, maxAmmo: 3, cooldownRemaining: Math.max(0, this.empCooldown), cooldownTotal: 15, isReady: this.empCooldown <= 0 },
+      { id: 'flare', name: 'Flares', ammo: this.flareAmmo, maxAmmo: 12, cooldownRemaining: 0, cooldownTotal: 0, isReady: this.flareAmmo > 0 },
+      { id: 'shield', name: 'Energy Shield', ammo: 1, maxAmmo: 1, cooldownRemaining: 0, cooldownTotal: 0, isReady: this.shieldState.phase === 'ready' },
+    ];
+  }
 
   private readonly keysPressed = new Set<string>();
   private arrowSteerX = 0;
@@ -729,6 +891,74 @@ export class MotionStrikeEngine {
       return;
     }
 
+    if (code === 'F1') {
+      e.preventDefault();
+      this.setCameraMode('chase');
+      return;
+    }
+    if (code === 'F2') {
+      e.preventDefault();
+      this.setCameraMode('cockpit');
+      return;
+    }
+    if (code === 'F3') {
+      e.preventDefault();
+      this.setCameraMode('rear');
+      return;
+    }
+    if (code === 'F4') {
+      e.preventDefault();
+      this.setCameraMode('left');
+      return;
+    }
+    if (code === 'F5') {
+      e.preventDefault();
+      this.setCameraMode('right');
+      return;
+    }
+    if (code === 'F6') {
+      e.preventDefault();
+      this.setCameraMode('freelook');
+      return;
+    }
+
+    if (code === 'Digit1' || code === 'Numpad1') {
+      this.setActiveWeapon('gun');
+      return;
+    }
+    if (code === 'Digit2' || code === 'Numpad2') {
+      this.setActiveWeapon('missile');
+      return;
+    }
+    if (code === 'Digit3' || code === 'Numpad3') {
+      this.setActiveWeapon('rocket');
+      return;
+    }
+    if (code === 'Digit4' || code === 'Numpad4') {
+      this.setActiveWeapon('bomb');
+      return;
+    }
+    if (code === 'Digit5' || code === 'Numpad5') {
+      this.setActiveWeapon('heavy_bomb');
+      return;
+    }
+    if (code === 'Digit6' || code === 'Numpad6') {
+      this.setActiveWeapon('emp');
+      return;
+    }
+    if (code === 'Digit7' || code === 'Numpad7') {
+      this.setActiveWeapon('flare');
+      return;
+    }
+    if (code === 'Digit8' || code === 'Numpad8') {
+      this.setActiveWeapon('shield');
+      return;
+    }
+    if (code === 'KeyB' && !e.repeat) {
+      this.dropBomb(false);
+      return;
+    }
+
     const isFlightOrActionKey =
       code === 'Space' ||
       code === 'Enter' ||
@@ -1273,6 +1503,21 @@ export class MotionStrikeEngine {
     this.playerPos.addScaledVector(this._horizRight, this.motionState.lateralVel * dt);
     this.playerPos.y += this.motionState.verticalVel * dt;
 
+    // Building collision check (Earth world city blocks)
+    if (this.worldId === 'earth') {
+      const px = this.playerPos.x;
+      const py = this.playerPos.y;
+      const pz = this.playerPos.z;
+      if (px >= -390 && px <= 390 && pz >= -760 && pz <= -100 && py < 105) {
+        const inAvenue =
+          Math.abs((px + 31) % 124) < 16 || Math.abs((pz + 30) % 124) < 16;
+        if (!inAvenue && py < 90) {
+          this.triggerGameOver();
+          return;
+        }
+      }
+    }
+
     const radialDistSq =
       this.playerPos.x * this.playerPos.x + this.playerPos.z * this.playerPos.z;
     if (radialDistSq > 2400 * 2400) {
@@ -1374,32 +1619,129 @@ export class MotionStrikeEngine {
       }
     }
 
-    const fireRate = esp32Controller.getSnapshot().settings.fireRateHz;
-    const weaponStep = stepWeaponState(
-      this.weaponState,
-      input.fireHeld,
-      dt,
-      fireRate,
-    );
-    this.weaponState = weaponStep.next;
+    if (this.empCooldown > 0) {
+      this.empCooldown = Math.max(0, this.empCooldown - dt);
+    }
 
-    if (weaponStep.firedRound) {
-      this.shotsFired += 1;
-      const firingLeft = this.muzzleSide === 0;
-      const muzzle = firingLeft
-        ? this.playerRig.muzzleLeft
-        : this.playerRig.muzzleRight;
-      this.muzzleSide = 1 - this.muzzleSide;
-      muzzle.getWorldPosition(this._muzzleWorld);
-      this._bulletVel
-        .copy(this._forward)
-        .multiplyScalar(380 + this.motionState.speed);
-      this.vfx.spawnBullet(this._muzzleWorld, this._bulletVel, true);
-      this.vfx.spawnMuzzleFlash(this._muzzleWorld, this._forward);
-      this.muzzleFlashTimer = 0.055;
-      this.playerRig.muzzleFlashLeft.visible = firingLeft;
-      this.playerRig.muzzleFlashRight.visible = !firingLeft;
-      soundEngine.playGunshot();
+    // Update active bombs
+    for (let i = this.activeBombs.length - 1; i >= 0; i--) {
+      const b = this.activeBombs[i];
+      if (!b.active) continue;
+      b.life += dt;
+      b.vel.y -= 22 * dt;
+      b.pos.addScaledVector(b.vel, dt);
+      b.mesh.position.copy(b.pos);
+      b.mesh.rotation.x += dt * 3;
+
+      const terrainY = this.world.getTerrainHeightAt(b.pos.x, b.pos.z);
+      const hitGround = b.pos.y <= Math.max(2.0, terrainY) || b.life > 12;
+      if (hitGround) {
+        b.active = false;
+        this.scene.remove(b.mesh);
+        b.mesh.geometry.dispose();
+        (b.mesh.material as THREE.Material).dispose();
+        this.activeBombs.splice(i, 1);
+
+        const blastRadius = b.isHeavy ? 140 : 75;
+        const blastDamage = b.isHeavy ? 180 : 95;
+        this.vfx.spawnExplosion(b.pos, true, 0x334155);
+        this.vfx.spawnShockwave(b.pos, b.isHeavy ? 0xef4444 : 0xfbbf24);
+        soundEngine.playExplosion(true);
+        this.cameraShakeTrauma = Math.min(1, this.cameraShakeTrauma + (b.isHeavy ? 0.7 : 0.4));
+
+        for (const e of this.squadron.enemies) {
+          if (e.isDying) continue;
+          const d = e.pos.distanceTo(b.pos);
+          if (d <= blastRadius) {
+            const dmgFactor = Math.max(0.2, 1 - d / blastRadius);
+            e.hp -= blastDamage * dmgFactor;
+            e.hitFlashTimer = 0.2;
+            if (e.hp <= 0) {
+              e.hp = 0;
+              e.isDying = true;
+              e.koTimer = 0.44;
+              this.enemiesDestroyed += 1;
+              this.score += 250;
+            }
+          }
+        }
+      }
+    }
+
+    // Update active rockets
+    for (let i = this.activeRockets.length - 1; i >= 0; i--) {
+      const r = this.activeRockets[i];
+      if (!r.active) continue;
+      r.life += dt;
+      r.pos.addScaledVector(r.vel, dt);
+      r.mesh.position.copy(r.pos);
+
+      let hit = r.life > 6.5 || r.pos.y <= this.world.getTerrainHeightAt(r.pos.x, r.pos.z);
+      if (!hit) {
+        for (const e of this.squadron.enemies) {
+          if (e.isDying) continue;
+          if (e.pos.distanceTo(r.pos) <= e.hitRadius + 3) {
+            hit = true;
+            e.hp -= 45;
+            e.hitFlashTimer = 0.15;
+            if (e.hp <= 0) {
+              e.hp = 0;
+              e.isDying = true;
+              e.koTimer = 0.44;
+              this.enemiesDestroyed += 1;
+              this.score += 180;
+            }
+            break;
+          }
+        }
+      }
+
+      if (hit) {
+        r.active = false;
+        this.scene.remove(r.mesh);
+        r.mesh.geometry.dispose();
+        (r.mesh.material as THREE.Material).dispose();
+        this.activeRockets.splice(i, 1);
+        this.vfx.spawnExplosion(r.pos, false);
+        soundEngine.playExplosion(false);
+      }
+    }
+
+    const fireRate = esp32Controller.getSnapshot().settings.fireRateHz;
+    if (input.fireHeld && this.activeWeapon !== 'gun' && !this.keysPressed.has('_activeWeaponFired')) {
+      this.keysPressed.add('_activeWeaponFired');
+      this.fireActiveWeapon();
+    } else if (!input.fireHeld) {
+      this.keysPressed.delete('_activeWeaponFired');
+    }
+
+    if (this.activeWeapon === 'gun') {
+      const weaponStep = stepWeaponState(
+        this.weaponState,
+        input.fireHeld,
+        dt,
+        fireRate,
+      );
+      this.weaponState = weaponStep.next;
+
+      if (weaponStep.firedRound) {
+        this.shotsFired += 1;
+        const firingLeft = this.muzzleSide === 0;
+        const muzzle = firingLeft
+          ? this.playerRig.muzzleLeft
+          : this.playerRig.muzzleRight;
+        this.muzzleSide = 1 - this.muzzleSide;
+        muzzle.getWorldPosition(this._muzzleWorld);
+        this._bulletVel
+          .copy(this._forward)
+          .multiplyScalar(380 + this.motionState.speed);
+        this.vfx.spawnBullet(this._muzzleWorld, this._bulletVel, true);
+        this.vfx.spawnMuzzleFlash(this._muzzleWorld, this._forward);
+        this.muzzleFlashTimer = 0.055;
+        this.playerRig.muzzleFlashLeft.visible = firingLeft;
+        this.playerRig.muzzleFlashRight.visible = !firingLeft;
+        soundEngine.playGunshot();
+      }
     }
 
     // Automatic shield threat handling
@@ -1511,6 +1853,61 @@ export class MotionStrikeEngine {
         .addScaledVector(this._forward, 1.35);
       this.camera.position.copy(this._camDesiredPos);
       this.camera.quaternion.copy(this.playerQuat);
+    } else if (this.cameraMode === 'rear') {
+      // F3: Rear-view camera looking directly behind the aircraft to see enemies chasing
+      this._camDesiredPos
+        .copy(this.playerPos)
+        .addScaledVector(this._forward, 16.0)
+        .addScaledVector(this._up, 4.2);
+      this._camDesiredLook
+        .copy(this.playerPos)
+        .addScaledVector(this._forward, -45);
+      const posAlpha = 1 - Math.exp(-9.5 * dt);
+      const lookAlpha = 1 - Math.exp(-12 * dt);
+      this.camPosCurrent.lerp(this._camDesiredPos, posAlpha);
+      this.camLookCurrent.lerp(this._camDesiredLook, lookAlpha);
+      this.camera.position.copy(this.camPosCurrent);
+      this.camera.up.copy(this._up);
+      this.camera.lookAt(this.camLookCurrent);
+      return;
+    } else if (this.cameraMode === 'left') {
+      this._camDesiredPos
+        .copy(this.playerPos)
+        .addScaledVector(this._right, -16)
+        .addScaledVector(this._up, 3.5);
+      this._camDesiredLook.copy(this.playerPos).addScaledVector(this._forward, 12);
+      this.camPosCurrent.lerp(this._camDesiredPos, 1 - Math.exp(-9.5 * dt));
+      this.camLookCurrent.lerp(this._camDesiredLook, 1 - Math.exp(-12 * dt));
+      this.camera.position.copy(this.camPosCurrent);
+      this.camera.up.copy(this._up);
+      this.camera.lookAt(this.camLookCurrent);
+      return;
+    } else if (this.cameraMode === 'right') {
+      this._camDesiredPos
+        .copy(this.playerPos)
+        .addScaledVector(this._right, 16)
+        .addScaledVector(this._up, 3.5);
+      this._camDesiredLook.copy(this.playerPos).addScaledVector(this._forward, 12);
+      this.camPosCurrent.lerp(this._camDesiredPos, 1 - Math.exp(-9.5 * dt));
+      this.camLookCurrent.lerp(this._camDesiredLook, 1 - Math.exp(-12 * dt));
+      this.camera.position.copy(this.camPosCurrent);
+      this.camera.up.copy(this._up);
+      this.camera.lookAt(this.camLookCurrent);
+      return;
+    } else if (this.cameraMode === 'freelook') {
+      const orb = this.totalTime * 0.45;
+      this._camDesiredPos.set(
+        this.playerPos.x + Math.cos(orb) * 35,
+        this.playerPos.y + 16,
+        this.playerPos.z + Math.sin(orb) * 35,
+      );
+      this._camDesiredLook.copy(this.playerPos);
+      this.camPosCurrent.lerp(this._camDesiredPos, 1 - Math.exp(-9.5 * dt));
+      this.camLookCurrent.lerp(this._camDesiredLook, 1 - Math.exp(-12 * dt));
+      this.camera.position.copy(this.camPosCurrent);
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(this.camLookCurrent);
+      return;
     } else {
       this._camDesiredPos
         .copy(this.playerPos)
@@ -1685,6 +2082,8 @@ export class MotionStrikeEngine {
         steerY: Number(combinedSteer.steerY.toFixed(2)),
       },
       weapon: toWeaponStatus(this.weaponState),
+      activeWeapon: this.activeWeapon,
+      weapons: this.getWeaponInventory(),
       shield: shieldStep.status,
       lockedTarget,
       targetMarkers: this.gameState === 'playing' ? markers : [],

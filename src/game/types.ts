@@ -1,6 +1,6 @@
 export type GameState = 'title' | 'playing' | 'paused' | 'gameover';
 
-export type CameraMode = 'chase' | 'cockpit';
+export type CameraMode = 'chase' | 'cockpit' | 'rear' | 'left' | 'right' | 'freelook';
 
 export type MissionMode = 'combat' | 'freeflight';
 
@@ -97,6 +97,26 @@ export interface FlightTelemetry {
   inSpace: boolean;
   steerX: number; // -1..1 relative pointer/stick horizontal deflection
   steerY: number; // -1..1 relative pointer/stick vertical deflection
+}
+
+export type ActiveWeaponId =
+  | 'gun'
+  | 'missile'
+  | 'rocket'
+  | 'bomb'
+  | 'heavy_bomb'
+  | 'emp'
+  | 'flare'
+  | 'shield';
+
+export interface WeaponInventoryStatus {
+  id: ActiveWeaponId;
+  name: string;
+  ammo: number;
+  maxAmmo: number;
+  cooldownRemaining: number;
+  cooldownTotal: number;
+  isReady: boolean;
 }
 
 export interface WeaponStatus {
@@ -247,6 +267,8 @@ export interface HudSnapshot {
   purchaseMessage: string | null;
   flight: FlightTelemetry;
   weapon: WeaponStatus;
+  activeWeapon: ActiveWeaponId;
+  weapons: WeaponInventoryStatus[];
   shield: ShieldStatus;
   lockedTarget: LockedTargetInfo | null;
   targetMarkers: TargetHudMarker[];

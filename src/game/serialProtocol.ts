@@ -32,7 +32,23 @@ export function parseSerialLine(
 ): RawSerialSample | null {
   if (typeof rawLine !== 'string') return null;
   const trimmed = rawLine.trim();
-  if (!trimmed || !trimmed.includes('PITCH:') || !trimmed.includes('ROLL:')) {
+  if (!trimmed) return null;
+
+  // Check if raw CSV format without colons (e.g. 2.15,-1.40,0 or roll,pitch,btn)
+  if (!trimmed.includes(':') && trimmed.includes(',')) {
+    const parts = trimmed.split(',').map((p) => Number(p.trim()));
+    if (parts.length >= 3 && parts.every((n) => Number.isFinite(n))) {
+      const roll = parts[0];
+      const pitch = parts[1];
+      const yaw = parts[2] ?? 0;
+      const fire = (parts[3] ?? parts[2]) >= 1;
+      if (Math.abs(roll) <= MAX_PLAUSIBLE_ANGLE && Math.abs(pitch) <= MAX_PLAUSIBLE_ANGLE) {
+        return { pitch, roll, yaw, fire, timestamp };
+      }
+    }
+  }
+
+  if (!trimmed.includes('PITCH:') && !trimmed.includes('ROLL:') && !trimmed.includes(',')) {
     return null;
   }
 
@@ -57,7 +73,7 @@ export function parseSerialLine(
       if (key === 'PITCH') pitch = num;
       else if (key === 'ROLL') roll = num;
       else yaw = num;
-    } else if (key === 'FIRE') {
+    } else if (key === 'FIRE' || key === 'BTN') {
       const num = Number(valStr);
       if (Number.isFinite(num)) {
         fire = num >= 1;

@@ -213,15 +213,17 @@ export function buildWaveArchetypes(
   waveNum: number,
 ): EnemyArchetype[] {
   if (tier === 'beginner') {
-    const count = Math.min(4, 3 + (waveNum % 2));
-    return Array.from({ length: count }, () => 'scout');
+    const count = 8 + (waveNum % 2);
+    return Array.from({ length: count }, (_, i) =>
+      i % 2 === 0 ? 'scout' : 'interceptor',
+    );
   }
 
   if (tier === 'medium') {
-    return ['interceptor', 'interceptor', 'scout', 'drone', 'drone'];
+    return ['interceptor', 'interceptor', 'scout', 'scout', 'drone', 'drone', 'heavy'];
   }
 
-  return ['heavy', 'interceptor', 'interceptor', 'drone', 'drone', 'drone'];
+  return ['heavy', 'heavy', 'interceptor', 'interceptor', 'drone', 'drone', 'drone', 'scout'];
 }
 
 export interface EnemySpawnOffset {

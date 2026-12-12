@@ -26,7 +26,12 @@ import {
   esp32Controller,
   type SerialControllerState,
 } from '../game/serialController';
-import type { HudSnapshot, TimeOfDayPeriod, WorldId } from '../game/types';
+import type {
+  ActiveWeaponId,
+  HudSnapshot,
+  TimeOfDayPeriod,
+  WorldId,
+} from '../game/types';
 
 interface CombatHudProps {
   hud: HudSnapshot;
@@ -38,6 +43,8 @@ interface CombatHudProps {
   onOpenController: () => void;
   onInteract: () => void;
   onTakeoff: () => void;
+  onSelectWeapon: (id: ActiveWeaponId) => void;
+  onDropBomb: () => void;
 }
 
 function renderTimeIcon(period: TimeOfDayPeriod) {
@@ -65,6 +72,8 @@ export const CombatHud: React.FC<CombatHudProps> = ({
   onOpenController,
   onInteract,
   onTakeoff,
+  onSelectWeapon,
+  onDropBomb,
 }) => {
   const healthPct = Math.max(0, Math.min(100, (hud.health / hud.maxHealth) * 100));
   const healthLow = healthPct <= 30;
@@ -812,6 +821,81 @@ export const CombatHud: React.FC<CombatHudProps> = ({
         )}
       </div>
 
+      {/* Advanced Weapons Selection Bar */}
+      {isFlyingPhase && hud.weapons && (
+        <div
+          data-testid="weapons-selection-bar"
+          className="fixed bottom-16 left-1/2 -translate-x-1/2 bg-[rgba(10,16,26,0.92)] border border-cyan-400/40 p-2 flex items-center gap-1.5 shadow-2xl pointer-events-auto"
+        >
+          {hud.weapons.map((w, index) => {
+            const isActive = hud.activeWeapon === w.id;
+            return (
+              <button
+                key={w.id}
+                type="button"
+                data-testid={`weapon-btn-${w.id}`}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onSelectWeapon(w.id);
+                }}
+                className={`px-2.5 py-1.5 flex flex-col items-center border transition-all cursor-pointer ${
+                  isActive
+                    ? 'bg-amber-500/25 border-amber-400 text-amber-300 font-bold shadow-md'
+                    : 'bg-slate-900/80 border-slate-700/80 text-slate-300 hover:bg-slate-800'
+                }`}
+                title={`${w.name} [${index + 1}]`}
+              >
+                <div className="text-[9px] font-mono-hud uppercase tracking-wider text-slate-400">
+                  [{index + 1}]
+                </div>
+                <div className="text-[11px] font-mono-hud font-bold mt-0.5 whitespace-nowrap">
+                  {w.name.split(' ')[0]}
+                </div>
+                <div className="text-[9px] font-mono-hud text-amber-200 mt-0.5">
+                  {w.cooldownRemaining > 0
+                    ? `${w.cooldownRemaining.toFixed(1)}s`
+                    : w.maxAmmo > 0
+                      ? `${w.ammo}/${w.maxAmmo}`
+                      : 'READY'}
+                </div>
+              </button>
+            );
+          })}
+
+          <div className="h-7 w-px bg-white/20 mx-1" />
+
+          <button
+            type="button"
+            data-testid="drop-bomb-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onDropBomb();
+            }}
+            className="bg-red-500/30 hover:bg-red-500/50 border border-red-400 px-3 py-2 text-[11px] font-mono-hud font-bold text-red-200 uppercase flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            title="Drop Selected Bomb [B]"
+          >
+            <span>DROP [B]</span>
+          </button>
+        </div>
+      )}
+
+      {/* Enemy Spawn Debug Box */}
+      {isCombat && isFlyingPhase && hud.targetMarkers && (
+        <div
+          data-testid="enemy-spawn-debug"
+          className="fixed top-20 right-4 bg-[rgba(10,16,26,0.85)] border border-amber-400/40 p-2 text-[10px] font-mono-hud text-amber-200 z-20"
+        >
+          <div className="font-bold uppercase">
+            Active Enemies: {hud.enemiesRemaining}
+          </div>
+          {hud.targetMarkers.slice(0, 4).map((m) => (
+            <div key={m.id} className="mt-0.5 whitespace-nowrap">
+              {m.callsign}: {Math.round(m.distance)}m · {m.combatState}
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Bottom Center Controls Legend synced to Gameplay Phase */}
       <div
         data-testid="hud-controls-hint"
@@ -821,7 +905,7 @@ export const CombatHud: React.FC<CombatHudProps> = ({
           ? 'W/A/S/D: Walk · E: Enter Shop / Board Aircraft · Esc: Pause'
           : isLanded
             ? 'E: Exit Aircraft · W or Enter: Take Off · Esc: Pause'
-            : 'Mouse/Touchpad + Arrow Keys: Steer · Space: Shoot · Enter: Boost · S/Shift: Brake/Land · C: Camera · Esc: Pause'}
+            : 'F1-F6: Camera Views (F3: Rear) · 1-8: Weapons · Space: Fire · B: Bomb · Enter: Boost'}
       </div>
 
       {/* Bottom-Right Cluster: Cannon Ammunition & Afterburner Boost */}

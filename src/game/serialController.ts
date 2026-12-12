@@ -312,3 +312,28 @@ export class Esp32SerialController {
 }
 
 export const esp32Controller = new Esp32SerialController();
+
+export async function connectESP32(baudRate = 115200): Promise<void> {
+  return esp32Controller.connect(baudRate);
+}
+
+export async function disconnectESP32(reason?: string): Promise<void> {
+  return esp32Controller.disconnect(reason);
+}
+
+export async function readSerialData(): Promise<void> {
+  // Handled continuously via Esp32SerialController readLoop
+}
+
+export function parseControllerData(line: string) {
+  return parseSerialLine(line, Date.now());
+}
+
+export function updateControllerState(roll: number, pitch: number, button: number) {
+  // Manual state injection helper
+}
+
+export function applyControllerInput(deltaTime: number) {
+  return esp32Controller.stepSmoothing(deltaTime);
+}
+

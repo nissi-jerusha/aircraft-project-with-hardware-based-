@@ -146,6 +146,8 @@ export default function App() {
             onOpenController={() => setShowController(true)}
             onInteract={() => engineRef.current?.handleInteractE()}
             onTakeoff={() => engineRef.current?.triggerTakeoff()}
+            onSelectWeapon={(id) => engineRef.current?.setActiveWeapon(id)}
+            onDropBomb={() => engineRef.current?.dropBomb()}
           />
           <ShopModal
             hud={hud}

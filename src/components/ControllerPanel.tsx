@@ -23,29 +23,209 @@ interface ControllerPanelProps {
 }
 
 const ARDUINO_SKETCH = `#include <Wire.h>
-#include <MPU6050.h>
+#include <math.h>
 
-MPU6050 mpu;
-const int FIRE_PIN = 4; // Active-LOW push button to GND
+// =====================================
+// ESP32-C3 SUPER MINI PIN CONFIGURATION
+// =====================================
+
+#define SDA_PIN       8
+#define SCL_PIN       9
+#define BUTTON_PIN    4
+
+// MPU6500 address confirmed by I2C scanner
+#define MPU_ADDR      0x68
+
+// =====================================
+// MPU6500 REGISTER ADDRESSES
+// =====================================
+
+#define WHO_AM_I_REG  0x75
+#define PWR_MGMT_1    0x6B
+#define CONFIG_REG    0x1A
+#define SMPLRT_DIV    0x19
+#define GYRO_CONFIG   0x1B
+#define ACCEL_CONFIG  0x1C
+#define ACCEL_XOUT_H  0x3B
+
+// =====================================
+// GLOBAL VARIABLES
+// =====================================
+
+bool sensorReady = false;
+
+int buttonState = HIGH;
+int lastButtonReading = HIGH;
+
+unsigned long lastDebounceTime = 0;
+const unsigned long debounceDelay = 30;
+
+// =====================================
+// WRITE MPU6500 REGISTER
+// =====================================
+
+bool writeRegister(uint8_t reg, uint8_t value) {
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(reg);
+  Wire.write(value);
+  return Wire.endTransmission() == 0;
+}
+
+// =====================================
+// READ MPU6500 REGISTERS
+// =====================================
+
+bool readRegisters(uint8_t reg, uint8_t *data, uint8_t count) {
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(reg);
+
+  if (Wire.endTransmission(false) != 0) {
+    return false;
+  }
+
+  uint8_t received = Wire.requestFrom((uint8_t)MPU_ADDR, (size_t)count, true);
+
+  if (received != count) {
+    return false;
+  }
+
+  for (int i = 0; i < count; i++) {
+    data[i] = Wire.read();
+  }
+
+  return true;
+}
+
+// =====================================
+// READ SENSOR IDENTIFICATION
+// =====================================
+
+uint8_t readWhoAmI() {
+  uint8_t id = 0;
+  if (!readRegisters(WHO_AM_I_REG, &id, 1)) {
+    return 0;
+  }
+  return id;
+}
+
+// =====================================
+// CONVERT TWO BYTES TO SIGNED VALUE
+// =====================================
+
+int16_t readSignedWord(uint8_t highByte, uint8_t lowByte) {
+  uint16_t combined = ((uint16_t)highByte << 8) | lowByte;
+  return (int16_t)combined;
+}
+
+// =====================================
+// INITIALIZE MPU6500
+// =====================================
+
+bool initializeMPU6500() {
+  if (!writeRegister(PWR_MGMT_1, 0x01)) {
+    return false;
+  }
+  delay(100);
+  if (!writeRegister(CONFIG_REG, 0x03)) {
+    return false;
+  }
+  if (!writeRegister(SMPLRT_DIV, 0x04)) {
+    return false;
+  }
+  if (!writeRegister(GYRO_CONFIG, 0x08)) {
+    return false;
+  }
+  if (!writeRegister(ACCEL_CONFIG, 0x08)) {
+    return false;
+  }
+  delay(100);
+  return true;
+}
+
+// =====================================
+// SETUP
+// =====================================
 
 void setup() {
   Serial.begin(115200);
-  pinMode(FIRE_PIN, INPUT_PULLUP);
-  Wire.begin(8, 9); // ESP32-C3 SuperMini SDA=8, SCL=9
-  mpu.initialize();
+  pinMode(BUTTON_PIN, INPUT_PULLUP);
+  Wire.begin(SDA_PIN, SCL_PIN);
+  Wire.setClock(100000);
+  delay(500);
+
+  Serial.println();
+  Serial.println("ESP32-C3 AIRPLANE CONTROLLER");
+  Serial.println("Initializing MPU6500...");
+
+  uint8_t sensorID = readWhoAmI();
+  Serial.print("WHO_AM_I: 0x");
+  Serial.println(sensorID, HEX);
+
+  if (sensorID != 0x70) {
+    Serial.println("ERROR: MPU6500 NOT DETECTED");
+    while (true) {
+      delay(1000);
+    }
+  }
+
+  if (!initializeMPU6500()) {
+    Serial.println("ERROR: SENSOR INITIALIZATION FAILED");
+    while (true) {
+      delay(1000);
+    }
+  }
+
+  sensorReady = true;
+  Serial.println("MPU6500 READY");
+  Serial.println("roll,pitch,btn");
 }
 
+// =====================================
+// MAIN LOOP
+// =====================================
+
 void loop() {
-  int16_t ax, ay, az, gx, gy, gz;
-  mpu.getMotion6(&ax, &ay, &az, &gx, &gy, &gz);
+  if (!sensorReady) {
+    return;
+  }
 
-  float pitch = atan2(ax, sqrt((float)ay*ay + (float)az*az)) * 57.2958;
-  float roll  = atan2(ay, sqrt((float)ax*ax + (float)az*az)) * 57.2958;
-  float yaw   = gz / 131.0; // gyro deg/s scaled as yaw rate
-  int fire    = (digitalRead(FIRE_PIN) == LOW) ? 1 : 0;
+  uint8_t data[14];
+  if (!readRegisters(ACCEL_XOUT_H, data, 14)) {
+    Serial.println("SENSOR_READ_ERROR");
+    delay(100);
+    return;
+  }
 
-  Serial.printf("PITCH:%.1f,ROLL:%.1f,YAW:%.1f,FIRE:%d\\n", pitch, roll, yaw, fire);
-  delay(20); // 50 Hz telemetry
+  int16_t axRaw = readSignedWord(data[0], data[1]);
+  int16_t ayRaw = readSignedWord(data[2], data[3]);
+  int16_t azRaw = readSignedWord(data[4], data[5]);
+
+  float ax = axRaw / 8192.0f;
+  float ay = ayRaw / 8192.0f;
+  float az = azRaw / 8192.0f;
+
+  float roll = atan2(ay, az) * 180.0f / PI;
+  float pitch = atan2(-ax, sqrt(ay * ay + az * az)) * 180.0f / PI;
+
+  int reading = digitalRead(BUTTON_PIN);
+  if (reading != lastButtonReading) {
+    lastDebounceTime = millis();
+  }
+
+  if (millis() - lastDebounceTime > debounceDelay) {
+    buttonState = reading;
+  }
+  lastButtonReading = reading;
+
+  int fire = (buttonState == LOW) ? 1 : 0;
+
+  Serial.print(roll, 2);
+  Serial.print(",");
+  Serial.print(pitch, 2);
+  Serial.print(",");
+  Serial.println(fire);
+
+  delay(20);
 }`;
 
 export const ControllerPanel: React.FC<ControllerPanelProps> = ({
@@ -557,17 +737,17 @@ export const ControllerPanel: React.FC<ControllerPanelProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono-hud">
               <div className="bg-slate-900/80 border border-slate-700/60 p-3">
                 <div className="text-amber-300 font-bold mb-1">
-                  MPU6050 → ESP32-C3 SuperMini
+                  MPU6500 → ESP32-C3 SuperMini
                 </div>
                 <p>VCC → 3.3V · GND → GND</p>
-                <p>SDA → GPIO 8 · SCL → GPIO 9</p>
+                <p>SDA → GPIO 8 · SCL → GPIO 9 (0x68)</p>
               </div>
               <div className="bg-slate-900/80 border border-slate-700/60 p-3">
                 <div className="text-amber-300 font-bold mb-1">
-                  Fire Button &amp; Serial Format
+                  Fire Button &amp; CSV Format
                 </div>
-                <p>Push Button → GPIO 4 &amp; GND</p>
-                <p>PITCH:12.5,ROLL:-25.0,YAW:3.2,FIRE:0</p>
+                <p>Push Button → GPIO 4 &amp; GND (Active-LOW)</p>
+                <p>Serial Output: roll,pitch,btn (115200 Baud)</p>
               </div>
             </div>
 

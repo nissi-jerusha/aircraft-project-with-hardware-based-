@@ -6,6 +6,11 @@ import { computeCityGroundHeight, createLivingCity } from './cityBuilder';
 import type { ShopNodeSpec, WalkColliderBox } from './landingAndEconomyMath';
 import { createSpaceEnvironment } from './spaceEnvironment';
 import { createSpaceObjects } from './spaceObjectsBuilder';
+import { createTokyoCartoonRegion } from './tokyoCartoonRegion';
+import { createPokemonRegion } from './pokemonRegion';
+import { createDoraemonRegion } from './doraemonRegion';
+import { createBen10Region } from './ben10Region';
+import { createNinjaRegion } from './ninjaRegion';
 import {
   computeAtmosphereTransition,
   computeTimeOfDayState,
@@ -296,6 +301,21 @@ export function createWorldEnvironment(
   const airfields = createAirfieldAndShops(renderer);
   earthSurfaceGroup.add(airfields.earthGroup);
 
+  const tokyoCartoon = createTokyoCartoonRegion();
+  earthSurfaceGroup.add(tokyoCartoon.group);
+
+  const pokemonRegion = createPokemonRegion();
+  earthSurfaceGroup.add(pokemonRegion.group);
+
+  const doraemonRegion = createDoraemonRegion();
+  earthSurfaceGroup.add(doraemonRegion.group);
+
+  const ben10Region = createBen10Region();
+  earthSurfaceGroup.add(ben10Region.group);
+
+  const ninjaRegion = createNinjaRegion();
+  earthSurfaceGroup.add(ninjaRegion.group);
+
   // Clouds (used in Earth and tinted magenta-teal in Alien Planet)
   const cloudGeo = new THREE.DodecahedronGeometry(1, 1);
   const cloudMat = new THREE.MeshStandardMaterial({
@@ -367,6 +387,17 @@ export function createWorldEnvironment(
   };
 
   const getTerrainHeightAt = (x: number, z: number): number => {
+    const hTokyo = tokyoCartoon.getGroundHeightAt(x, z);
+    if (hTokyo > -999) return hTokyo;
+    const hPoke = pokemonRegion.getGroundHeightAt(x, z);
+    if (hPoke > -999) return hPoke;
+    const hDora = doraemonRegion.getGroundHeightAt(x, z);
+    if (hDora > -999) return hDora;
+    const hBen = ben10Region.getGroundHeightAt(x, z);
+    if (hBen > -999) return hBen;
+    const hNinja = ninjaRegion.getGroundHeightAt(x, z);
+    if (hNinja > -999) return hNinja;
+
     if (activeWorld === 'earth') {
       return computeEarthTerrainElevation(x, z);
     }
@@ -432,6 +463,11 @@ export function createWorldEnvironment(
       earthSurfaceGroup.visible = spaceFactor < 0.78;
       if (earthSurfaceGroup.visible) {
         city.update(dt, timeSec, tod.cityLightFactor);
+        tokyoCartoon.update(dt, timeSec);
+        pokemonRegion.update(dt, timeSec);
+        doraemonRegion.update(dt, timeSec);
+        ben10Region.update(dt, timeSec);
+        ninjaRegion.update(dt, timeSec);
       }
       airfields.update(dt, timeSec, 'earth', tod.cityLightFactor);
       spaceEnv.update(timeSec, playerPos, tod.starOpacity, spaceFactor, moonVec);
@@ -496,6 +532,11 @@ export function createWorldEnvironment(
     getTerrainHeightAt,
     dispose: () => {
       city.dispose();
+      tokyoCartoon.dispose();
+      pokemonRegion.dispose();
+      doraemonRegion.dispose();
+      ben10Region.dispose();
+      ninjaRegion.dispose();
       alienWorld.dispose();
       spaceEnv.dispose();
       spaceObjects.dispose();
